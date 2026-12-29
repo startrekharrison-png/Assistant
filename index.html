@@ -467,7 +467,7 @@ Respond concisely, intelligently, and with polite British wit. Address the user 
         // --- Load / Save Settings ---
         function loadSettings() {
             inputGroqKey.value = localStorage.getItem('jarvis_groq_key') || '';
-            inputGroqModel.value = localStorage.getItem('jarvis_groq_model') || 'llama-3.3-70b-versatile';
+            inputGroqModel.value = localStorage.getItem('jarvis_groq_model') || 'openai/gpt-oss-20b';
             inputFishKey.value = localStorage.getItem('jarvis_fish_key') || '';
             inputFishModel.value = localStorage.getItem('jarvis_fish_model') || '';
         }
@@ -485,7 +485,7 @@ Respond concisely, intelligently, and with polite British wit. Address the user 
 
         btnSaveSettings.addEventListener('click', () => {
             localStorage.setItem('jarvis_groq_key', inputGroqKey.value.trim());
-            localStorage.setItem('jarvis_groq_model', inputGroqModel.value.trim() || 'llama-3.3-70b-versatile');
+            localStorage.setItem('jarvis_groq_model', inputGroqModel.value.trim() || 'openai/gpt-oss-20b');
             localStorage.setItem('jarvis_fish_key', inputFishKey.value.trim());
             localStorage.setItem('jarvis_fish_model', inputFishModel.value.trim());
             settingsModal.classList.add('hidden');
