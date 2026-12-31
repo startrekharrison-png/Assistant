@@ -265,6 +265,28 @@ async function askGroq(userMessage) {
         }
     }
 
+    // VirusTotal security scan when user asks to scan/check a URL, domain, IP, or hash
+    const vtMatch = userMessage.match(/(https?:\/\/[^\s]+|[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32}|(?:\d{1,3}\.){3}\d{1,3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)/i);
+    if (vtMatch && /\b(scan|virustotal|virus|malware|safe|phishing|suspicious|check\s+(?:this|link|url|site|domain|ip|hash|file))\b/i.test(userMessage)) {
+        try {
+            setState('thinking', 'Scanning with VirusTotal...');
+            const vtRes = await fetch(`${WORKER_URL}/api/virustotal`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ target: vtMatch[0] }),
+            });
+            if (vtRes.ok) {
+                const vtData = await vtRes.json();
+                extraSystemContext += `\nLive VirusTotal scan result (give a concise security verdict):\n${JSON.stringify(vtData)}`;
+            } else {
+                const vtErr = await vtRes.json().catch(() => ({}));
+                extraSystemContext += `\nVirusTotal scan error: ${vtErr.error || 'Unable to scan target'}`;
+            }
+        } catch (e) {
+            console.warn('VirusTotal Worker check failed:', e);
+        }
+    }
+
     const messagesToSend = extraSystemContext
         ? [...conversationHistory, { role: 'system', content: extraSystemContext }]
         : conversationHistory;
