@@ -20,11 +20,14 @@ let recognition = null;
 let voiceIdConfigured = false;
 let mediaRecorder = null;
 let recordedChunks = [];
+let lastVoiceResult = null;
 
 const conversationHistory = [
     {
         role: 'system',
         content: `You are J.A.R.V.I.S., Tony Stark's refined, witty, British-mannered AI assistant. Address the user as "sir" occasionally. Keep responses concise, helpful, and natural for spoken voice output (no markdown formatting or asterisks).
+
+You DO have a live biometric speaker-verification (Voice ID) system connected. When live Voice ID context is provided, use it to confirm whether you recognize the speaker's voice and their confidence score.
 
 You can also perform two actions by outputting ONLY a single valid JSON object (with no extra text):
 1. To create a Google Calendar event:
@@ -170,6 +173,7 @@ async function stopAndVerifyRecording() {
             const data = await res.json();
             if (data.configured) {
                 const pct = Math.round((data.confidence || 0) * 100);
+                lastVoiceResult = { verified: Boolean(data.verified), confidencePct: pct };
                 if (data.verified) {
                     updateVoiceBadge(`Verified (${pct}%)`, 'ok');
                 } else {
@@ -245,6 +249,11 @@ async function askGroq(userMessage) {
     setState('thinking', 'Consulting Groq Core...');
 
     let extraSystemContext = '';
+    if (lastVoiceResult) {
+        extraSystemContext += `\nLive biometric Voice ID result for this spoken message: verified=${lastVoiceResult.verified}, confidence=${lastVoiceResult.confidencePct}%. If verified is true, the speaker is confirmed to be your authorized user (sir). If false, the voice did not match your enrolled voiceprint.`;
+        lastVoiceResult = null;
+    }
+
     if (/\b(email|emails|inbox|mail|gmail|calendar|schedule|meeting|meetings|event|events|appointment)\b/i.test(userMessage)) {
         try {
             setState('thinking', 'Checking Google Accounts...');
