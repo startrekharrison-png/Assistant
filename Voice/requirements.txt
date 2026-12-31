@@ -1,7 +1,7 @@
-fastapi0.115.6 
+fastapi==0.115.6 
 uvicorn[standard]==0.32.1
-python-multipart0.0.18 
-numpy1.26.4 
+python-multipart==0.0.18 
+numpy==1.26.4 
 --extra-index-url https://download.pytorch.org/whl/cpu 
-torch2.2.2+cpu 
-resemblyzer0.1.4
+torch==2.2.2+cpu 
+resemblyzer==0.1.4
