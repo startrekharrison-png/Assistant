@@ -1,6 +1,5 @@
 const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
 const WORKER_URL = 'https://jarvis.startrekharrison.workers.dev';
-const VOICE_MATCH_THRESHOLD = 0.88;
 
 const coreStage = document.getElementById('coreStage');
 const statusDot = document.getElementById('statusDot');
@@ -18,12 +17,9 @@ let eqInterval = null;
 let currentAudio = null;
 let isListening = false;
 let recognition = null;
-let savedVoiceprint = null;
-let activeMicStream = null;
-let liveAnalyser = null;
-let liveAudioCtx = null;
-let sampleFrames = [];
-let sampleTimer = null;
+let voiceIdConfigured = false;
+let mediaRecorder = null;
+let recordedChunks = [];
 
 const conversationHistory = [
     {
@@ -50,125 +46,141 @@ function updateVoiceBadge(text, type = 'neutral') {
     }
 }
 
-// Load saved voiceprint from Cloudflare KV on startup
-async function loadVoiceprint() {
+// Check if a biometric voiceprint is saved in Cloudflare KV on startup
+async function loadVoiceIdStatus() {
     try {
-        const res = await fetch(`${WORKER_URL}/api/voiceprint`, {
+        const res = await fetch(`${WORKER_URL}/api/voice-id/status`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'get' }),
         });
         if (res.ok) {
             const data = await res.json();
-            if (Array.isArray(data.profile) && data.profile.length > 0) {
-                savedVoiceprint = data.profile;
+            if (data.configured) {
+                voiceIdConfigured = true;
                 updateVoiceBadge('Voice ID: Ready', 'ok');
                 enrollBtn.textContent = 'Re-Enroll Voice';
+            } else {
+                enrollBtn.textContent = 'Enroll Voice';
             }
         }
     } catch (e) {
-        console.warn('Could not load voiceprint:', e);
+        console.warn('Could not load Voice ID status:', e);
     }
 }
-loadVoiceprint();
+loadVoiceIdStatus();
 
-// Compress a frequency spectrum into 16 normalized voice bands
-function extractVoiceBands(analyser) {
-    const bins = new Uint8Array(analyser.frequencyBinCount);
-    analyser.getByteFrequencyData(bins);
-    const bands = [];
-    const usableBins = Math.min(128, bins.length);
-    const step = Math.floor(usableBins / 16);
-    let total = 0;
-    for (let i = 0; i < 16; i++) {
-        let sum = 0;
-        for (let j = 0; j < step; j++) sum += bins[i * step + j];
-        const avg = sum / step;
-        bands.push(avg);
-        total += avg;
-    }
-    if (total < 180) return null; // Ignore silence
-    return bands.map(v => v / (total || 1));
+// Record a short audio clip using MediaRecorder for biometric speaker ID
+async function recordAudioClip(durationMs = 4000) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        const recorder = new MediaRecorder(stream);
+        recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+        recorder.onstop = () => {
+            stream.getTracks().forEach(t => t.stop());
+            resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }));
+        };
+        recorder.onerror = (err) => {
+            stream.getTracks().forEach(t => t.stop());
+            reject(err);
+        };
+        recorder.start();
+        setTimeout(() => {
+            if (recorder.state !== 'inactive') recorder.stop();
+        }, durationMs);
+    });
 }
 
-function averageProfiles(frames) {
-    if (!frames.length) return null;
-    const out = new Array(16).fill(0);
-    for (const f of frames) {
-        for (let i = 0; i < 16; i++) out[i] += f[i];
-    }
-    return out.map(v => v / frames.length);
-}
-
-function cosineSimilarity(a, b) {
-    if (!a || !b || a.length !== b.length) return 0;
-    let dot = 0, magA = 0, magB = 0;
-    for (let i = 0; i < a.length; i++) {
-        dot += a[i] * b[i];
-        magA += a[i] * a[i];
-        magB += b[i] * b[i];
-    }
-    if (!magA || !magB) return 0;
-    return dot / (Math.sqrt(magA) * Math.sqrt(magB));
-}
-
-async function startVoiceSampling() {
-    try {
-        sampleFrames = [];
-        activeMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        liveAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const source = liveAudioCtx.createMediaStreamSource(activeMicStream);
-        liveAnalyser = liveAudioCtx.createAnalyser();
-        liveAnalyser.fftSize = 512;
-        source.connect(liveAnalyser);
-        sampleTimer = setInterval(() => {
-            const frame = extractVoiceBands(liveAnalyser);
-            if (frame) sampleFrames.push(frame);
-        }, 100);
-    } catch (e) {
-        console.warn('Mic sampling unavailable:', e);
-    }
-}
-
-function stopVoiceSampling() {
-    if (sampleTimer) { clearInterval(sampleTimer); sampleTimer = null; }
-    if (activeMicStream) { activeMicStream.getTracks().forEach(t => t.stop()); activeMicStream = null; }
-    if (liveAudioCtx) { liveAudioCtx.close().catch(() => {}); liveAudioCtx = null; }
-    return averageProfiles(sampleFrames);
-}
-
-// Enroll Voice button (3-second sample saved to Cloudflare KV)
+// Enroll Voice button: records 4 seconds and sends to Render via Cloudflare Worker
 enrollBtn.addEventListener('click', async () => {
-    setState('listening', 'Enrolling Voice (3s)...');
     enrollBtn.disabled = true;
-    enrollBtn.textContent = 'Recording...';
-    appendMessage('JARVIS', 'Please speak naturally for three seconds, sir, so I can register your voiceprint.');
-    await startVoiceSampling();
-    setTimeout(async () => {
-        const profile = stopVoiceSampling();
+    enrollBtn.textContent = 'Recording (4s)...';
+    setState('listening', 'Recording voiceprint...');
+    appendMessage('JARVIS', 'Please speak naturally for 4 seconds so I can learn your voice, sir.');
+
+    try {
+        const blob = await recordAudioClip(4000);
+        setState('thinking', 'Enrolling Voiceprint...');
+        const formData = new FormData();
+        formData.append('file', blob, 'enroll.webm');
+
+        const res = await fetch(`${WORKER_URL}/api/voice-id/enroll`, {
+            method: 'POST',
+            body: formData,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        voiceIdConfigured = true;
+        updateVoiceBadge('Voice ID: Ready', 'ok');
+        enrollBtn.textContent = 'Re-Enroll Voice';
+        appendMessage('JARVIS', `Biometric voiceprint saved (${data.dimensions} dimensions), sir. I'll now verify your voice whenever you speak.`);
+    } catch (e) {
+        console.error('Voice enroll error:', e);
+        enrollBtn.textContent = voiceIdConfigured ? 'Re-Enroll Voice' : 'Enroll Voice';
+        appendMessage('JARVIS', `Could not enroll voiceprint: ${e.message}`);
+    } finally {
         enrollBtn.disabled = false;
-        if (!profile) {
-            setState('idle');
-            enrollBtn.textContent = savedVoiceprint ? 'Re-Enroll Voice' : 'Enroll Voice';
-            appendMessage('JARVIS', 'I did not hear enough speech to create a voiceprint, sir. Please try again.');
-            return;
-        }
-        savedVoiceprint = profile;
-        try {
-            await fetch(`${WORKER_URL}/api/voiceprint`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'save', profile }),
-            });
-            updateVoiceBadge('Voice ID: Ready', 'ok');
-            enrollBtn.textContent = 'Re-Enroll Voice';
-            appendMessage('JARVIS', 'Voiceprint registered and saved to my memory, sir. I will now recognise you when you speak.');
-        } catch (e) {
-            appendMessage('JARVIS', 'Voiceprint captured locally, though I could not save it to KV.');
-        }
         setState('idle');
-    }, 3200);
+    }
 });
+
+// Start/stop background audio recording alongside SpeechRecognition for live verification
+async function startVerifyRecording() {
+    if (!voiceIdConfigured) return;
+    try {
+        recordedChunks = [];
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+        };
+        mediaRecorder.start();
+    } catch (e) {
+        console.warn('Could not start verify recorder:', e);
+    }
+}
+
+async function stopAndVerifyRecording() {
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+    const rec = mediaRecorder;
+    mediaRecorder = null;
+    await new Promise((resolve) => {
+        rec.onstop = () => {
+            rec.stream.getTracks().forEach(t => t.stop());
+            resolve();
+        };
+        rec.stop();
+    });
+    if (!recordedChunks.length) return;
+    const blob = new Blob(recordedChunks, { type: rec.mimeType || 'audio/webm' });
+    recordedChunks = [];
+
+    try {
+        const formData = new FormData();
+        formData.append('file', blob, 'verify.webm');
+        const res = await fetch(`${WORKER_URL}/api/voice-id/verify`, {
+            method: 'POST',
+            body: formData,
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (data.configured) {
+                const pct = Math.round((data.confidence || 0) * 100);
+                if (data.verified) {
+                    updateVoiceBadge(`Verified (${pct}%)`, 'ok');
+                } else {
+                    updateVoiceBadge(`Unverified (${pct}%)`, 'warn');
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('Voice verify error:', e);
+    }
+}
 
 function setState(state, label) {
     coreStage.classList.remove('state-listening', 'state-thinking', 'state-speaking');
@@ -441,36 +453,24 @@ if (SpeechRecognition) {
         isListening = true;
         micLabel.textContent = 'Listening...';
         setState('listening');
-        if (savedVoiceprint) startVoiceSampling();
+        startVerifyRecording();
     };
 
-    recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        if (savedVoiceprint) {
-            const liveProfile = stopVoiceSampling();
-            if (liveProfile) {
-                const score = cosineSimilarity(savedVoiceprint, liveProfile);
-                const pct = Math.round(score * 100);
-                if (score >= VOICE_MATCH_THRESHOLD) {
-                    updateVoiceBadge(`Verified (${pct}%)`, 'ok');
-                } else {
-                    updateVoiceBadge(`Unrecognised (${pct}%)`, 'warn');
-                    appendMessage('JARVIS', `Voice verification check did not match your profile (${pct}% similarity), sir. Proceeding with caution.`);
-                }
-            }
-        }
+    recognition.onresult = async (event) => {
+        const transcript = event.results[0][0].transcript.trim();
+        await stopAndVerifyRecording();
         handleUserInput(transcript);
     };
 
     recognition.onerror = () => {
-        stopVoiceSampling();
+        stopAndVerifyRecording();
         isListening = false;
         micLabel.textContent = 'Speak';
         setState('idle');
     };
 
     recognition.onend = () => {
-        stopVoiceSampling();
+        stopAndVerifyRecording();
         isListening = false;
         micLabel.textContent = 'Speak';
         if (coreStage.classList.contains('state-listening')) {
