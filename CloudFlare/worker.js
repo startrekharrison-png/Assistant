@@ -265,10 +265,10 @@ export default {
           return jsonResponse({ error: 'Image prompt is required.' }, 400);
         }
 
-        const num_steps = Math.min(8, Math.max(1, Number(body.steps) || 4));
+        const steps = Math.min(8, Math.max(1, Number(body.steps) || 4));
         const aiResult = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
           prompt,
-          num_steps,
+          steps,
         });
 
         let dataUrl = '';
