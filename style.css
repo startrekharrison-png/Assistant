@@ -1,0 +1,221 @@
+<!-- ... existing code ... -->
+:root {
+    --jarvis-cyan: #22d3ee;
+    --jarvis-yellow: #facc15;
+    --jarvis-amber: #f59e0b;
+    --jarvis-emerald: #10b981;
+    --jarvis-bg: #020812;
+}
+
+body {
+    font-family: 'Inter', sans-serif;
+    background-color: var(--jarvis-bg);
+    color: #e2e8f0;
+    overflow-x: hidden;
+}
+
+/* Stark Industries inspired deep circuit grid background */
+.hud-bg {
+    background-image:
+        radial-gradient(circle at 50% 35%, rgba(34, 211, 238, 0.14) 0%, rgba(2, 8, 18, 0.94) 60%),
+        linear-gradient(rgba(34, 211, 238, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(34, 211, 238, 0.05) 1px, transparent 1px);
+    background-size: 100% 100%, 42px 42px, 42px 42px;
+    background-attachment: fixed;
+}
+
+.hud-panel {
+    background: rgba(3, 12, 24, 0.72);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(34, 211, 238, 0.28);
+    border-radius: 1rem;
+    box-shadow: 0 0 24px rgba(34, 211, 238, 0.08), inset 0 0 18px rgba(34, 211, 238, 0.04);
+}
+
+.hud-date-ring {
+    width: 66px;
+    height: 66px;
+    border-radius: 9999px;
+    border: 2px solid rgba(34, 211, 238, 0.65);
+    box-shadow: 0 0 16px rgba(34, 211, 238, 0.25), inset 0 0 12px rgba(34, 211, 238, 0.15);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(2, 16, 30, 0.8);
+}
+
+.quick-btn {
+    padding: 0.45rem 0.5rem;
+    border-radius: 0.5rem;
+    font-size: 0.7rem;
+    font-family: 'Orbitron', sans-serif;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #67e8f9;
+    background: rgba(34, 211, 238, 0.08);
+    border: 1px solid rgba(34, 211, 238, 0.3);
+    transition: all 0.2s ease;
+}
+
+.quick-btn:hover {
+    background: rgba(34, 211, 238, 0.22);
+    border-color: rgba(34, 211, 238, 0.65);
+}
+
+.calendar-day {
+    min-width: 24px;
+    text-align: center;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.calendar-day.today {
+    background: rgba(34, 211, 238, 0.28);
+    color: #ecfeff;
+    border: 1px solid rgba(34, 211, 238, 0.8);
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.4);
+    font-weight: 700;
+}
+
+.font-hud {
+    font-family: 'Orbitron', sans-serif;
+}
+
+.core-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    max-width: 560px;
+    aspect-ratio: 4 / 3;
+    margin: 0 auto;
+    border-radius: 1.25rem;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 48%, rgba(6, 36, 56, 0.75) 0%, rgba(1, 5, 12, 0.92) 72%);
+    box-shadow: 0 0 40px rgba(34, 211, 238, 0.18), inset 0 0 36px rgba(0, 0, 0, 0.85);
+    border: 1px solid rgba(34, 211, 238, 0.3);
+    transition: box-shadow 0.35s ease, border-color 0.35s ease, background 0.35s ease;
+}
+
+.core-stage.state-listening {
+    border-color: rgba(16, 185, 129, 0.75);
+    box-shadow: 0 0 55px rgba(16, 185, 129, 0.38), inset 0 0 30px rgba(16, 185, 129, 0.15);
+}
+
+.core-stage.state-thinking {
+    border-color: rgba(245, 158, 11, 0.75);
+    box-shadow: 0 0 55px rgba(245, 158, 11, 0.35), inset 0 0 30px rgba(245, 158, 11, 0.15);
+}
+
+/* When speaking: shift the entire core & face to glowing golden yellow */
+.core-stage.state-speaking {
+    border-color: rgba(250, 204, 21, 0.9);
+    background: radial-gradient(circle at 50% 48%, rgba(76, 54, 4, 0.78) 0%, rgba(10, 7, 1, 0.94) 72%);
+    box-shadow: 0 0 65px rgba(250, 204, 21, 0.5), inset 0 0 38px rgba(250, 204, 21, 0.18);
+}
+
+.core-stage.state-speaking .ring-stroke {
+    stroke: var(--jarvis-yellow);
+    transition: stroke 0.35s ease;
+}
+
+/* Holographic Face */
+.jarvis-face-wrap {
+    position: relative;
+    z-index: 5;
+    width: 62%;
+    max-width: 260px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: idleBreath 5s ease-in-out infinite;
+}
+
+.jarvis-face {
+    width: 100%;
+    height: auto;
+    color: var(--jarvis-cyan);
+    filter: drop-shadow(0 0 18px rgba(34, 211, 238, 0.55));
+    transition: color 0.35s ease, filter 0.35s ease, transform 0.3s ease;
+}
+
+.state-listening .jarvis-face {
+    color: var(--jarvis-emerald);
+    filter: drop-shadow(0 0 22px rgba(16, 185, 129, 0.65));
+}
+
+.state-thinking .jarvis-face {
+    color: var(--jarvis-amber);
+    filter: drop-shadow(0 0 20px rgba(245, 158, 11, 0.6));
+}
+
+.state-speaking .jarvis-face {
+    color: var(--jarvis-yellow);
+    filter: drop-shadow(0 0 26px rgba(250, 204, 21, 0.8));
+    animation: headTalk 0.9s ease-in-out infinite alternate;
+}
+
+/* Facial Expression Animations */
+.face-eyes {
+    transform-origin: 150px 138px;
+    animation: eyeBlink 5.2s infinite;
+}
+
+.face-brows {
+    transform-origin: 150px 114px;
+    transition: transform 0.3s ease;
+}
+
+.state-listening .face-brows {
+    transform: translateY(-4px);
+}
+
+.state-thinking .face-brows {
+    transform: translateY(3px) scaleY(0.92);
+}
+
+.state-speaking .face-brows {
+    animation: browTalk 0.85s ease-in-out infinite alternate;
+}
+
+.mouth-open {
+    transform-origin: 0px 3px;
+    transition: transform 0.1s ease, fill-opacity 0.2s ease;
+}
+
+.state-speaking .mouth-open {
+    fill-opacity: 0.72;
+    animation: mouthSpeak 0.24s ease-in-out infinite alternate;
+}
+
+@keyframes eyeBlink {
+    0%, 94%, 100% { transform: scaleY(1); }
+    96%, 98% { transform: scaleY(0.08); }
+}
+
+@keyframes browTalk {
+    0% { transform: translateY(-1px); }
+    100% { transform: translateY(-5px); }
+}
+
+@keyframes mouthSpeak {
+    0% { transform: scaleY(0.6) scaleX(0.92); }
+    50% { transform: scaleY(3.1) scaleX(1.06); }
+    100% { transform: scaleY(1.4) scaleX(0.98); }
+}
+
+@keyframes headTalk {
+    0% { transform: translateY(0px) scale(1.01); }
+    100% { transform: translateY(-4px) scale(1.03); }
+}
+
+/* ... existing code ... -->
+.state-listening .eq-bar { background: var(--jarvis-emerald); }
+.state-thinking .eq-bar { background: var(--jarvis-amber); }
+.state-speaking .eq-bar { background: var(--jarvis-yellow); }
+
+#chatLog::-webkit-scrollbar { width: 6px; }
+#chatLog::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); border-radius: 8px; }
+#chatLog::-webkit-scrollbar-thumb { background: rgba(34, 211, 238, 0.35); border-radius: 8px; }
