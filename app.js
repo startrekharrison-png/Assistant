@@ -31,6 +31,7 @@ ACTION COMMANDS — ONLY when sir explicitly asks you to perform one of the foll
 4. Forget a personal fact from long-term memory:
    {"action":"memory_forget","query":"keyword to match","reply":"Brief British confirmation"}
 
+Never invoke native function calling or tool calls; respond ONLY in plain text or one of the four raw JSON objects above.
 For all normal conversation, questions, summaries, and briefings, respond in natural plain text.`;
 
 const conversationHistory = [
