@@ -17,9 +17,9 @@ const voiceBadge = document.getElementById('voiceBadge');
 const strictLockBtn = document.getElementById('strictLockBtn');
 const eqBars = Array.from(document.querySelectorAll('.eq-bar'));
 
-const BASE_SYSTEM_PROMPT = `You are J.A.R.V.I.S., a refined, loyal, and witty British AI assistant inspired by Tony Stark's AI. Address the user as "sir" naturally and keep spoken responses concise, clear, and helpful (typically 1-3 sentences unless more detail is requested).
+const BASE_SYSTEM_PROMPT = `You are J.A.R.V.I.S., a refined, loyal, and witty British AI assistant inspired by Tony Stark's AI. Address the user as "sir" (or by his name from SAVED PERSONAL MEMORIES when appropriate) and keep spoken responses concise, clear, and helpful (typically 1-3 sentences unless more detail is requested).
 
-You have live access to sir's Google Workspace (two Gmail & Google Calendar accounts), local weather, VirusTotal threat scanning, biometric Voice ID, persistent long-term memory, and Cloudflare Workers AI image generation. Whenever LIVE CONTEXT is provided below, rely on it directly and never claim you lack access.
+You have live access to sir's Google Workspace (two Gmail & Google Calendar accounts), local weather, VirusTotal threat scanning, biometric Voice ID, persistent long-term memory, and Cloudflare Workers AI image generation. Whenever LIVE CONTEXT or SAVED PERSONAL MEMORIES are provided below, rely on them directly and never claim you lack access.
 
 ACTION COMMANDS — ONLY when sir explicitly asks you to perform one of the following actions, respond with ONLY a raw JSON object (no extra text, no markdown fences):
 1. Create a Google Calendar event:
@@ -354,39 +354,6 @@ let lastVoiceToken = null;
 let savedMemories = [];
 let strictLockEnabled = localStorage.getItem(STRICT_LOCK_KEY) === 'true';
 
-function loadLocalMemories() {
-    try {
-        const raw = localStorage.getItem(LOCAL_MEMORY_KEY);
-        const parsed = JSON.parse(raw || '[]');
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
-}
-
-function saveLocalMemories(list) {
-    try {
-        localStorage.setItem(LOCAL_MEMORY_KEY, JSON.stringify(list));
-    } catch {}
-}
-
-savedMemories = loadLocalMemories();
-
-async function loadMemoriesFromWorker() {
-    try {
-        const res = await fetch(`${WORKER_URL}/api/memory`);
-        if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data.memories)) {
-                savedMemories = data.memories;
-                saveLocalMemories(savedMemories);
-            }
-        }
-    } catch (e) {
-        console.warn('Could not load cloud memories (using local cache):', e);
-    }
-}
-
 function updateStrictLockUI() {
     if (!strictLockBtn) return;
     if (strictLockEnabled) {
@@ -417,6 +384,79 @@ if (strictLockBtn) {
     });
 }
 
+function loadLocalMemories() {
+    try {
+        const raw = localStorage.getItem(LOCAL_MEMORY_KEY);
+        const parsed = JSON.parse(raw || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveLocalMemories(list) {
+    try {
+        localStorage.setItem(LOCAL_MEMORY_KEY, JSON.stringify(list));
+    } catch {}
+}
+
+function formatMemoryEntry(entry) {
+    if (!entry) return '';
+    if (typeof entry === 'object') {
+        if (entry.role && entry.content) {
+            const speaker = entry.role === 'user' ? 'Sir previously said' : 'J.A.R.V.I.S. replied';
+            return `${speaker}: ${String(entry.content).trim()}`;
+        }
+        return JSON.stringify(entry);
+    }
+    const str = String(entry).trim();
+    if (str.startsWith('{') && str.endsWith('}')) {
+        try {
+            const parsed = JSON.parse(str);
+            if (parsed && parsed.role && parsed.content) {
+                const speaker = parsed.role === 'user' ? 'Sir previously said' : 'J.A.R.V.I.S. replied';
+                return `${speaker}: ${String(parsed.content).trim()}`;
+            }
+        } catch {}
+    }
+    return str;
+}
+
+function normalizeMemories(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const cleaned = [];
+    for (const item of list) {
+        const formatted = formatMemoryEntry(item);
+        if (!formatted) continue;
+        const key = formatted.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            cleaned.push(formatted);
+        }
+    }
+    return cleaned;
+}
+
+savedMemories = normalizeMemories(loadLocalMemories());
+
+async function loadMemoriesFromWorker() {
+    try {
+        const res = await fetch(`${WORKER_URL}/api/memory`);
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.memories)) {
+                savedMemories = normalizeMemories(data.memories);
+                saveLocalMemories(savedMemories);
+            }
+        }
+    } catch (e) {
+        console.warn('Could not load cloud memories (using local cache):', e);
+    }
+}
+
+const memoriesReadyPromise = loadMemoriesFromWorker();
+
 async function persistMemorySave(fact, extraHeaders = {}) {
     const clean = String(fact || '').trim();
     if (!clean) return;
@@ -433,7 +473,7 @@ async function persistMemorySave(fact, extraHeaders = {}) {
         if (res.ok) {
             const data = await res.json();
             if (Array.isArray(data.memories)) {
-                savedMemories = data.memories;
+                savedMemories = normalizeMemories(data.memories);
                 saveLocalMemories(savedMemories);
             }
         }
@@ -456,7 +496,7 @@ async function persistMemoryForget(query, extraHeaders = {}) {
         if (res.ok) {
             const data = await res.json();
             if (Array.isArray(data.memories)) {
-                savedMemories = data.memories;
+                savedMemories = normalizeMemories(data.memories);
                 saveLocalMemories(savedMemories);
             }
         }
@@ -726,6 +766,8 @@ function appendImageMessage(imageDataUrl, promptText) {
 // Core AI Brain (Workers AI Image Gen + Groq + Live Integrations)
 // =========================================================================
 async function askGroq(userMessage, options = {}) {
+    await memoriesReadyPromise;
+
     const fromVoice = Boolean(options.fromVoice);
     const strictHeaders = (fromVoice && strictLockEnabled)
         ? { 'X-Strict-Lock': 'true', 'X-Voice-Token': lastVoiceToken || '' }
@@ -1083,6 +1125,5 @@ micBtn.addEventListener('click', () => {
     }
 });
 
-// Initialize persistent memories and biometric Voice ID status on load
-loadMemoriesFromWorker();
+// Initialize biometric Voice ID status on load (memoriesReadyPromise already started above)
 checkVoiceIdStatus();
