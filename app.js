@@ -1,5 +1,8 @@
 const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
 const WORKER_URL = 'https://jarvis.startrekharrison.workers.dev';
+const LOCAL_MEMORY_KEY = 'jarvis_saved_memories_v1';
+const STRICT_LOCK_KEY = 'jarvis_strict_lock_v1';
+const VOICE_MATCH_THRESHOLD = 75;
 
 const coreStage = document.getElementById('coreStage');
 const statusDot = document.getElementById('statusDot');
@@ -11,6 +14,7 @@ const micBtn = document.getElementById('micBtn');
 const micLabel = document.getElementById('micLabel');
 const enrollBtn = document.getElementById('enrollBtn');
 const voiceBadge = document.getElementById('voiceBadge');
+const strictLockBtn = document.getElementById('strictLockBtn');
 const eqBars = Array.from(document.querySelectorAll('.eq-bar'));
 
 // =========================================================================
@@ -323,32 +327,93 @@ let voiceIdConfigured = false;
 let mediaRecorder = null;
 let recordedChunks = [];
 let lastVoiceResult = null;
+let lastVoiceToken = null;
+let savedMemories = [];
+let strictLockEnabled = localStorage.getItem(STRICT_LOCK_KEY) === 'true';
 
-const BASE_SYSTEM_PROMPT = `You are J.A.R.V.I.S., Tony Stark's refined, witty, British-mannered AI assistant. Address the user as "sir" occasionally. Keep responses concise, helpful, and natural for spoken voice output (no markdown formatting or asterisks).
+function updateStrictLockUI() {
+    if (!strictLockBtn) return;
+    if (strictLockEnabled) {
+        strictLockBtn.textContent = 'Lock: ON';
+        strictLockBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-hud uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-400/60 shadow-[0_0_12px_rgba(244,63,94,0.25)] hover:bg-rose-500/30 transition';
+    } else {
+        strictLockBtn.textContent = 'Lock: Off';
+        strictLockBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-hud uppercase tracking-wider bg-zinc-900/80 text-zinc-400 border border-zinc-700 hover:border-amber-400/50 transition';
+    }
+}
+updateStrictLockUI();
 
-You DO have live integrations connected through the user's Cloudflare Worker:
-- Google Workspace (Gmail inbox & Google Calendar)
-- Local Weather
-- VirusTotal security scanning
-- Biometric Voice ID
+if (strictLockBtn) {
+    strictLockBtn.addEventListener('click', () => {
+        strictLockEnabled = !strictLockEnabled;
+        try {
+            localStorage.setItem(STRICT_LOCK_KEY, String(strictLockEnabled));
+        } catch {}
+        updateStrictLockUI();
+        if (strictLockEnabled) {
+            const note = voiceIdConfigured
+                ? `Strict Lock Mode engaged, sir. Spoken commands below ${VOICE_MATCH_THRESHOLD}% biometric voice match will be refused.`
+                : 'Strict Lock Mode engaged, sir. Please enroll your voice so I can authorize your spoken commands.';
+            appendMessage('JARVIS', note);
+        } else {
+            appendMessage('JARVIS', 'Strict Lock Mode disengaged, sir.');
+        }
+    });
+}
+async function persistMemorySave(fact, extraHeaders = {}) {
+    const clean = String(fact || '').trim();
+    if (!clean) return;
+    if (!savedMemories.some((m) => m.toLowerCase() === clean.toLowerCase())) {
+        savedMemories.push(clean);
+        saveLocalMemories(savedMemories);
+    }
+    try {
+        const res = await fetch(`${WORKER_URL}/api/memory`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...extraHeaders },
+            body: JSON.stringify({ fact: clean }),
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.memories)) {
+                savedMemories = data.memories;
+                saveLocalMemories(savedMemories);
+            }
+        }
+    } catch (e) {
+        console.warn('Cloud memory save failed (kept locally):', e);
+    }
+}
 
-Whenever live data from these tools is included below under LIVE CONTEXT, ALWAYS use it directly to answer the user. Never claim you lack access to their inbox, calendar, weather, or voice ID when LIVE CONTEXT is provided. If LIVE CONTEXT contains an authError, gmailError, calendarError, or fetch error, report that exact error clearly so the user knows what to fix.
-
-You can also perform two actions by outputting ONLY a single valid JSON object (with no extra text):
-1. To create a Google Calendar event:
-{"action":"calendar_create","account":1,"summary":"Event title","start":"YYYY-MM-DDTHH:mm:ssZ","end":"YYYY-MM-DDTHH:mm:ssZ","description":"Optional notes"}
-2. To send a Gmail message:
-{"action":"gmail_send","account":1,"to":"recipient@example.com","subject":"Email subject","body":"Email body text"}
-Use "account":2 if the user specifies their second account, otherwise default to 1. Only output JSON when the user explicitly asks you to create/add/schedule a calendar event or send an email.`;
-
-const conversationHistory = [
-    { role: 'system', content: BASE_SYSTEM_PROMPT }
-];
+async function persistMemoryForget(query, extraHeaders = {}) {
+    const q = String(query || '').toLowerCase().trim();
+    if (!q) return;
+    savedMemories = savedMemories.filter((m) => !m.toLowerCase().includes(q));
+    saveLocalMemories(savedMemories);
+    try {
+        const res = await fetch(`${WORKER_URL}/api/memory`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...extraHeaders },
+            body: JSON.stringify({ action: 'forget', query: q }),
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.memories)) {
+                savedMemories = data.memories;
+                saveLocalMemories(savedMemories);
+            }
+        }
+    } catch (e) {
+        console.warn('Cloud memory forget failed (updated locally):', e);
+    }
+}
 
 function updateVoiceBadge(text, type = 'neutral') {
     voiceBadge.textContent = text;
     if (type === 'ok') {
         voiceBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-hud tracking-wider uppercase border border-emerald-500/50 bg-emerald-500/15 text-emerald-300';
+    } else if (type === 'deny') {
+        voiceBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-hud tracking-wider uppercase border border-rose-500/60 bg-rose-500/20 text-rose-300';
     } else if (type === 'warn') {
         voiceBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-hud tracking-wider uppercase border border-amber-500/50 bg-amber-500/15 text-amber-300';
     } else {
@@ -356,102 +421,10 @@ function updateVoiceBadge(text, type = 'neutral') {
     }
 }
 
-async function loadVoiceIdStatus() {
-    try {
-        const res = await fetch(`${WORKER_URL}/api/voice-id/status`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-        });
-        if (res.ok) {
-            const data = await res.json();
-            if (data.configured) {
-                voiceIdConfigured = true;
-                updateVoiceBadge('Voice ID: Ready', 'ok');
-                enrollBtn.textContent = 'Re-Enroll Voice';
-            } else {
-                enrollBtn.textContent = 'Enroll Voice';
-            }
-        }
-    } catch (e) {
-        console.warn('Could not load Voice ID status:', e);
-    }
-}
-loadVoiceIdStatus();
-
-async function recordAudioClip(durationMs = 4000) {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    return new Promise((resolve, reject) => {
-        const chunks = [];
-        const recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) chunks.push(e.data);
-        };
-        recorder.onstop = () => {
-            stream.getTracks().forEach(t => t.stop());
-            resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }));
-        };
-        recorder.onerror = (err) => {
-            stream.getTracks().forEach(t => t.stop());
-            reject(err);
-        };
-        recorder.start();
-        setTimeout(() => {
-            if (recorder.state !== 'inactive') recorder.stop();
-        }, durationMs);
-    });
-}
-
-enrollBtn.addEventListener('click', async () => {
-    enrollBtn.disabled = true;
-    enrollBtn.textContent = 'Recording (4s)...';
-    setState('listening', 'Recording voiceprint...');
-    appendMessage('JARVIS', 'Please speak naturally for 4 seconds so I can learn your voice, sir.');
-
-    try {
-        const blob = await recordAudioClip(4000);
-        setState('thinking', 'Enrolling Voiceprint...');
-        const formData = new FormData();
-        formData.append('file', blob, 'enroll.webm');
-
-        const res = await fetch(`${WORKER_URL}/api/voice-id/enroll`, {
-            method: 'POST',
-            body: formData,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            throw new Error(data.error || `HTTP ${res.status}`);
-        }
-        voiceIdConfigured = true;
-        updateVoiceBadge('Voice ID: Ready', 'ok');
-        enrollBtn.textContent = 'Re-Enroll Voice';
-        appendMessage('JARVIS', `Biometric voiceprint saved (${data.dimensions} dimensions), sir. I'll now verify your voice whenever you speak.`);
-    } catch (e) {
-        console.error('Voice enroll error:', e);
-        enrollBtn.textContent = voiceIdConfigured ? 'Re-Enroll Voice' : 'Enroll Voice';
-        appendMessage('JARVIS', `Could not enroll voiceprint: ${e.message}`);
-    } finally {
-        enrollBtn.disabled = false;
-        setState('idle');
-    }
-});
-
-async function startVerifyRecording() {
-    if (!voiceIdConfigured) return;
-    try {
-        recordedChunks = [];
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaRecorder = new MediaRecorder(stream);
-        mediaRecorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) recordedChunks.push(e.data);
-        };
-        mediaRecorder.start();
-    } catch (e) {
-        console.warn('Could not start verify recorder:', e);
-    }
-}
-
 async function stopAndVerifyRecording() {
-    if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+    lastVoiceResult = null;
+    lastVoiceToken = null;
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') return null;
     const rec = mediaRecorder;
     mediaRecorder = null;
     await new Promise((resolve) => {
@@ -461,7 +434,7 @@ async function stopAndVerifyRecording() {
         };
         rec.stop();
     });
-    if (!recordedChunks.length) return;
+    if (!recordedChunks.length) return null;
     const blob = new Blob(recordedChunks, { type: rec.mimeType || 'audio/webm' });
     recordedChunks = [];
 
@@ -476,12 +449,24 @@ async function stopAndVerifyRecording() {
             const data = await res.json();
             if (data.configured) {
                 const pct = Math.round((data.confidence || 0) * 100);
-                lastVoiceResult = { verified: Boolean(data.verified), confidencePct: pct };
-                if (data.verified) {
+                const verified = Boolean(data.verified) && pct >= VOICE_MATCH_THRESHOLD;
+                lastVoiceResult = { verified, confidencePct: pct };
+                lastVoiceToken = verified ? (data.voiceToken || null) : null;
+                if (verified) {
                     updateVoiceBadge(`Verified (${pct}%)`, 'ok');
+                } else if (strictLockEnabled) {
+                    updateVoiceBadge(`Blocked (${pct}%)`, 'deny');
                 } else {
                     updateVoiceBadge(`Unverified (${pct}%)`, 'warn');
                 }
+                return lastVoiceResult;
+            }
+        }
+    } catch (e) {
+        console.warn('Voice verify error:', e);
+    }
+    return null;
+}
             }
         }
     } catch (e) {
@@ -544,13 +529,45 @@ function appendMessage(sender, text) {
 
     wrapper.appendChild(tag);
     wrapper.appendChild(body);
-    chatLog.appendChild(wrapper);
-    chatLog.scrollTop = chatLog.scrollHeight;
-}
+async function askGroq(userMessage, options = {}) {
+    const fromVoice = Boolean(options.fromVoice);
+    const strictHeaders = (fromVoice && strictLockEnabled)
+        ? { 'X-Strict-Lock': 'true', 'X-Voice-Token': lastVoiceToken || '' }
+        : {};
 
-async function askGroq(userMessage) {
     conversationHistory.push({ role: 'user', content: userMessage });
     setState('thinking', 'Consulting Groq Core...');
+
+    // Direct AI Image Generation via Cloudflare Workers AI (Flux-1-Schnell)
+    const imgIntent = /\b(generate|create|make|draw|paint|render|design)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing|wallpaper|portrait|render)\b/i;
+    if (imgIntent.test(userMessage)) {
+        const cleanedPrompt = userMessage
+            .replace(/^(?:hey\s+)?(?:jarvis[,\s]*)?/i, '')
+            .replace(/^(?:please\s+|can you\s+|could you\s+)*/i, '')
+            .replace(/^(?:generate|create|make|draw|paint|render|design)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing|wallpaper|portrait|render)(?:\s+of)?\s*/i, '')
+            .trim() || userMessage.trim();
+
+        try {
+            setState('thinking', 'Rendering Image via Workers AI...');
+            const imgRes = await fetch(`${WORKER_URL}/api/image`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...strictHeaders },
+                body: JSON.stringify({ prompt: cleanedPrompt, steps: 4 }),
+            });
+            const imgData = await imgRes.json().catch(() => ({}));
+            if (!imgRes.ok || !imgData.image) {
+                throw new Error(imgData.error || `HTTP ${imgRes.status}`);
+            }
+            appendImageMessage(imgData.image, cleanedPrompt);
+            const reply = `I have rendered your image of "${cleanedPrompt}", sir.`;
+            conversationHistory.push({ role: 'assistant', content: reply });
+            return reply;
+        } catch (imgErr) {
+            const errReply = `My apologies, sir. I couldn't generate that image: ${imgErr.message}`;
+            conversationHistory.push({ role: 'assistant', content: errReply });
+            return errReply;
+        }
+    }
 
     let extraSystemContext = '';
     if (lastVoiceResult) {
@@ -563,12 +580,11 @@ async function askGroq(userMessage) {
             setState('thinking', 'Checking Google Accounts...');
             const gRes = await fetch(`${WORKER_URL}/api/google`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...strictHeaders },
             });
             if (gRes.ok) {
                 const gData = await gRes.json();
                 extraSystemContext += `\n[Google Workspace Data]: ${JSON.stringify(gData.accounts)}`;
-                // Surface any Google auth/API errors directly in the chat log so Groq can't hide them
                 for (const acc of (gData.accounts || [])) {
                     const errs = [acc.authError, acc.gmailError, acc.profileError].filter(Boolean);
                     if (errs.length) {
@@ -626,17 +642,23 @@ async function askGroq(userMessage) {
         }
     }
 
-    const messagesToSend = extraSystemContext
-        ? [
-            { role: 'system', content: `${BASE_SYSTEM_PROMPT}\n\nLIVE CONTEXT (use this to answer the user's latest message):${extraSystemContext}` },
-            ...conversationHistory.slice(1)
-        ]
-        : conversationHistory;
+    const memoryBlock = savedMemories.length
+        ? `\n\nSAVED PERSONAL MEMORIES ABOUT SIR:\n- ${savedMemories.join('\n- ')}`
+        : '\n\nSAVED PERSONAL MEMORIES ABOUT SIR:\n(None saved yet.)';
+
+    const liveBlock = extraSystemContext
+        ? `\n\nLIVE CONTEXT (use this to answer the user's latest message):${extraSystemContext}`
+        : '';
+
+    const messagesToSend = [
+        { role: 'system', content: `${BASE_SYSTEM_PROMPT}${memoryBlock}${liveBlock}` },
+        ...conversationHistory.slice(1)
+    ];
 
     try {
         const response = await fetch(`${WORKER_URL}/api/groq`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...strictHeaders },
             body: JSON.stringify({
                 model: DEFAULT_GROQ_MODEL,
                 messages: messagesToSend,
@@ -654,33 +676,44 @@ async function askGroq(userMessage) {
         const data = await response.json();
         let reply = data?.choices?.[0]?.message?.content?.trim() || 'I received an empty response, sir.';
 
-        if (reply.startsWith('{') && reply.endsWith('}')) {
+        // Strip accidental markdown code fences around JSON action responses
+        const cleanedJson = reply.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+        if (cleanedJson.startsWith('{') && cleanedJson.endsWith('}')) {
             try {
-                const cmd = JSON.parse(reply);
+                const cmd = JSON.parse(cleanedJson);
                 if (cmd.action === 'calendar_create') {
                     setState('thinking', 'Creating Calendar Event...');
                     const calRes = await fetch(`${WORKER_URL}/api/calendar/create`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', ...strictHeaders },
                         body: JSON.stringify(cmd),
                     });
                     if (!calRes.ok) {
                         const err = await calRes.json().catch(() => ({}));
-                        throw new Error(err?.error?.message || `HTTP ${calRes.status}`);
+                        throw new Error(err?.error?.message || err?.error || `HTTP ${calRes.status}`);
                     }
                     reply = `Done, sir. I've added "${cmd.summary}" to Account ${cmd.account || 1}'s calendar.`;
                 } else if (cmd.action === 'gmail_send') {
                     setState('thinking', 'Sending Email...');
                     const mailRes = await fetch(`${WORKER_URL}/api/gmail/send`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', ...strictHeaders },
                         body: JSON.stringify(cmd),
                     });
                     if (!mailRes.ok) {
                         const err = await mailRes.json().catch(() => ({}));
-                        throw new Error(err?.error?.message || `HTTP ${mailRes.status}`);
+                        throw new Error(err?.error?.message || err?.error || `HTTP ${mailRes.status}`);
                     }
                     reply = `Email sent to ${cmd.to} from Account ${cmd.account || 1}, sir.`;
+                } else if (cmd.action === 'memory_save' && cmd.fact) {
+                    setState('thinking', 'Saving to Memory...');
+                    await persistMemorySave(cmd.fact, strictHeaders);
+                    reply = cmd.reply || `Noted, sir. I'll remember that: ${cmd.fact}.`;
+                } else if (cmd.action === 'memory_forget' && cmd.query) {
+                    setState('thinking', 'Updating Memory...');
+                    await persistMemoryForget(cmd.query, strictHeaders);
+                    reply = cmd.reply || `Done, sir. I've removed that from my memory.`;
                 }
             } catch (actionErr) {
                 reply = `My apologies, sir. I couldn't complete that action: ${actionErr.message}`;
@@ -695,6 +728,43 @@ async function askGroq(userMessage) {
             : err.message;
         return `My apologies, sir. I encountered an error communicating with the Groq servers: ${msg}`;
     }
+}
+
+function appendImageMessage(imageDataUrl, promptText) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'self-start max-w-[90%] bg-amber-950/35 border border-amber-500/35 text-amber-100 rounded-2xl rounded-tl-sm p-3 text-sm flex flex-col gap-2';
+
+    const tag = document.createElement('div');
+    tag.className = 'text-[10px] font-hud tracking-widest text-amber-400';
+    tag.textContent = 'J.A.R.V.I.S. // VISUAL RENDER';
+
+    const img = document.createElement('img');
+    img.src = imageDataUrl;
+    img.alt = promptText || 'Generated image';
+    img.className = 'w-full max-w-md rounded-xl border border-amber-500/30 shadow-lg object-cover';
+
+    const footer = document.createElement('div');
+    footer.className = 'flex items-center justify-between gap-2 pt-1';
+
+    const caption = document.createElement('span');
+    caption.className = 'text-[11px] text-amber-200/75 truncate';
+    caption.textContent = promptText;
+
+    const dlBtn = document.createElement('a');
+    dlBtn.href = imageDataUrl;
+    dlBtn.download = `jarvis-render-${Date.now()}.jpg`;
+    dlBtn.className = 'px-2.5 py-1 rounded-lg text-[10px] font-hud uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30 transition shrink-0';
+    dlBtn.textContent = 'Download';
+
+    footer.appendChild(caption);
+    footer.appendChild(dlBtn);
+
+    wrapper.appendChild(tag);
+    wrapper.appendChild(img);
+    wrapper.appendChild(footer);
+
+    chatLog.appendChild(wrapper);
+    chatLog.scrollTop = chatLog.scrollHeight;
 }
 
 function fallbackSpeak(text) {
@@ -729,40 +799,40 @@ async function speakText(text) {
             body: JSON.stringify({ text })
         });
 
-        if (!response.ok) {
-            const errText = await response.text().catch(() => '');
-            throw new Error(`Fish Audio HTTP ${response.status}${errText ? ': ' + errText.slice(0, 120) : ''}`);
-        }
-
-        const audioBlob = await response.blob();
-        const audioUrl = URL.createObjectURL(audioBlob);
-        currentAudio = new Audio(audioUrl);
-
-        currentAudio.onplay = () => setState('speaking', 'Speaking...');
-        currentAudio.onended = () => {
-            URL.revokeObjectURL(audioUrl);
-            setState('idle');
-        };
-        currentAudio.onerror = () => {
-            URL.revokeObjectURL(audioUrl);
-            setState('idle');
-        };
-
-        await currentAudio.play();
-    } catch (err) {
-        console.warn('Fish Audio failed or blocked by CORS, falling back to Web Speech API:', err);
-        appendMessage('JARVIS', `[Voice Notice: Fish Audio failed (${err.message}). Using browser voice fallback.]`);
-        fallbackSpeak(text);
-    }
-}
-
-async function handleUserInput(text) {
+async function handleUserInput(text, options = {}) {
     const trimmed = text.trim();
     if (!trimmed) return;
+    const fromVoice = Boolean(options.fromVoice);
+
+    // Biometric Voice Gate: refuse unverified spoken commands when Strict Lock Mode is ON
+    if (fromVoice && strictLockEnabled) {
+        if (!voiceIdConfigured) {
+            appendMessage('YOU', trimmed);
+            const msg = 'Strict Lock Mode is active, sir, but no biometric voiceprint is enrolled. Please enroll your voice first.';
+            appendMessage('JARVIS', msg);
+            await speakText(msg);
+            return;
+        }
+        if (!lastVoiceResult || !lastVoiceResult.verified || lastVoiceResult.confidencePct < VOICE_MATCH_THRESHOLD) {
+            const pctText = lastVoiceResult ? `${lastVoiceResult.confidencePct}%` : 'unavailable';
+            updateVoiceBadge(`Blocked (${pctText})`, 'deny');
+            appendMessage('YOU', `[Unverified Voice: ${pctText}] ${trimmed}`);
+            const denial = lastVoiceResult
+                ? `Access denied. Biometric voice match was ${pctText}, below the ${VOICE_MATCH_THRESHOLD}% security threshold. Command refused.`
+                : 'Access denied. Biometric voice verification could not be completed. Command refused.';
+            lastVoiceResult = null;
+            lastVoiceToken = null;
+            appendMessage('JARVIS', denial);
+            await speakText(denial);
+            return;
+        }
+    }
+
     appendMessage('YOU', trimmed);
     promptInput.value = '';
 
-    const reply = await askGroq(trimmed);
+    const reply = await askGroq(trimmed, { fromVoice });
+    lastVoiceToken = null;
     appendMessage('JARVIS', reply);
     await speakText(reply);
 }
@@ -789,7 +859,7 @@ if (SpeechRecognition) {
     recognition.onresult = async (event) => {
         const transcript = event.results[0][0].transcript.trim();
         await stopAndVerifyRecording();
-        handleUserInput(transcript);
+        handleUserInput(transcript, { fromVoice: true });
     };
 
     recognition.onerror = () => {
