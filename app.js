@@ -17,6 +17,26 @@ const voiceBadge = document.getElementById('voiceBadge');
 const strictLockBtn = document.getElementById('strictLockBtn');
 const eqBars = Array.from(document.querySelectorAll('.eq-bar'));
 
+const BASE_SYSTEM_PROMPT = `You are J.A.R.V.I.S., a refined, loyal, and witty British AI assistant inspired by Tony Stark's AI. Address the user as "sir" naturally and keep spoken responses concise, clear, and helpful (typically 1-3 sentences unless more detail is requested).
+
+You have live access to sir's Google Workspace (two Gmail & Google Calendar accounts), local weather, VirusTotal threat scanning, biometric Voice ID, persistent long-term memory, and Cloudflare Workers AI image generation. Whenever LIVE CONTEXT is provided below, rely on it directly and never claim you lack access.
+
+ACTION COMMANDS — ONLY when sir explicitly asks you to perform one of the following actions, respond with ONLY a raw JSON object (no extra text, no markdown fences):
+1. Create a Google Calendar event:
+   {"action":"calendar_create","account":1,"summary":"Event title","start":"YYYY-MM-DDTHH:MM:SS","end":"YYYY-MM-DDTHH:MM:SS","description":""}
+2. Send an email via Gmail:
+   {"action":"gmail_send","account":1,"to":"recipient@example.com","subject":"Subject","body":"Email body"}
+3. Save a personal fact to long-term memory (when sir shares personal info or asks you to remember something):
+   {"action":"memory_save","fact":"Concise fact about sir","reply":"Brief British confirmation"}
+4. Forget a personal fact from long-term memory:
+   {"action":"memory_forget","query":"keyword to match","reply":"Brief British confirmation"}
+
+For all normal conversation, questions, summaries, and briefings, respond in natural plain text.`;
+
+const conversationHistory = [
+    { role: 'system', content: BASE_SYSTEM_PROMPT }
+];
+
 // =========================================================================
 // 3D Iron Man J.A.R.V.I.S. Holographic Neural Orb Renderer (Canvas)
 // =========================================================================
@@ -94,9 +114,9 @@ if (orbCanvas) {
         ctx.beginPath();
         for (let i = 0; i <= segments; i++) {
             const a = (i / segments) * Math.PI * 2 + time * ring.speed * 40;
-            let x = Math.cos(a) * ring.radius;
-            let y = Math.sin(a) * ring.radius;
-            let z = 0;
+            const x = Math.cos(a) * ring.radius;
+            const y = Math.sin(a) * ring.radius;
+            const z = 0;
 
             const y1 = y * Math.cos(ring.tiltX) - z * Math.sin(ring.tiltX);
             const z1 = y * Math.sin(ring.tiltX) + z * Math.cos(ring.tiltX);
@@ -319,6 +339,9 @@ if (orbCanvas) {
     requestAnimationFrame(renderJarvisOrb);
 }
 
+// =========================================================================
+// State, Strict Lock Mode & Persistent Long-Term Memory
+// =========================================================================
 let eqInterval = null;
 let currentAudio = null;
 let isListening = false;
@@ -330,6 +353,39 @@ let lastVoiceResult = null;
 let lastVoiceToken = null;
 let savedMemories = [];
 let strictLockEnabled = localStorage.getItem(STRICT_LOCK_KEY) === 'true';
+
+function loadLocalMemories() {
+    try {
+        const raw = localStorage.getItem(LOCAL_MEMORY_KEY);
+        const parsed = JSON.parse(raw || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveLocalMemories(list) {
+    try {
+        localStorage.setItem(LOCAL_MEMORY_KEY, JSON.stringify(list));
+    } catch {}
+}
+
+savedMemories = loadLocalMemories();
+
+async function loadMemoriesFromWorker() {
+    try {
+        const res = await fetch(`${WORKER_URL}/api/memory`);
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.memories)) {
+                savedMemories = data.memories;
+                saveLocalMemories(savedMemories);
+            }
+        }
+    } catch (e) {
+        console.warn('Could not load cloud memories (using local cache):', e);
+    }
+}
 
 function updateStrictLockUI() {
     if (!strictLockBtn) return;
@@ -360,6 +416,7 @@ if (strictLockBtn) {
         }
     });
 }
+
 async function persistMemorySave(fact, extraHeaders = {}) {
     const clean = String(fact || '').trim();
     if (!clean) return;
@@ -408,7 +465,11 @@ async function persistMemoryForget(query, extraHeaders = {}) {
     }
 }
 
+// =========================================================================
+// Biometric Voice ID (Status, Enrollment & Verification)
+// =========================================================================
 function updateVoiceBadge(text, type = 'neutral') {
+    if (!voiceBadge) return;
     voiceBadge.textContent = text;
     if (type === 'ok') {
         voiceBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-hud tracking-wider uppercase border border-emerald-500/50 bg-emerald-500/15 text-emerald-300';
@@ -418,6 +479,40 @@ function updateVoiceBadge(text, type = 'neutral') {
         voiceBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-hud tracking-wider uppercase border border-amber-500/50 bg-amber-500/15 text-amber-300';
     } else {
         voiceBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-hud tracking-wider uppercase border border-slate-700 bg-slate-900/70 text-slate-400';
+    }
+}
+
+async function checkVoiceIdStatus() {
+    try {
+        const res = await fetch(`${WORKER_URL}/api/voice-id/status`);
+        if (res.ok) {
+            const data = await res.json();
+            voiceIdConfigured = Boolean(data.configured);
+            if (voiceIdConfigured) {
+                updateVoiceBadge('Voice ID: Ready', 'ok');
+                if (enrollBtn) enrollBtn.textContent = 'Re-Enroll Voice';
+            } else {
+                updateVoiceBadge('Voice ID: Not Set', 'warn');
+                if (enrollBtn) enrollBtn.textContent = 'Enroll Voice';
+            }
+        }
+    } catch (e) {
+        console.warn('Voice ID status check failed:', e);
+    }
+}
+
+async function startVerifyRecording() {
+    if (!voiceIdConfigured || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+        };
+        mediaRecorder.start();
+    } catch (e) {
+        console.warn('Could not start voice verification recording:', e);
     }
 }
 
@@ -467,13 +562,70 @@ async function stopAndVerifyRecording() {
     }
     return null;
 }
-            }
+
+async function enrollVoice() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+        appendMessage('JARVIS', 'Microphone access is not available in this browser, sir.');
+        return;
+    }
+    try {
+        if (enrollBtn) {
+            enrollBtn.disabled = true;
+            enrollBtn.textContent = 'Recording (5s)...';
         }
-    } catch (e) {
-        console.warn('Voice verify error:', e);
+        setState('listening', 'Recording Voiceprint (5s)...');
+        appendMessage('JARVIS', 'Please speak naturally for 5 seconds so I can capture your biometric voiceprint, sir.');
+
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const chunks = [];
+        const recorder = new MediaRecorder(stream);
+        recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+
+        await new Promise((resolve) => {
+            recorder.onstop = resolve;
+            recorder.start();
+            setTimeout(() => {
+                if (recorder.state !== 'inactive') recorder.stop();
+            }, 5000);
+        });
+        stream.getTracks().forEach(t => t.stop());
+
+        setState('thinking', 'Enrolling Voiceprint...');
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        const formData = new FormData();
+        formData.append('file', blob, 'enroll.webm');
+
+        const res = await fetch(`${WORKER_URL}/api/voice-id/enroll`, {
+            method: 'POST',
+            body: formData,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+        voiceIdConfigured = true;
+        updateVoiceBadge('Voice ID: Ready', 'ok');
+        if (enrollBtn) enrollBtn.textContent = 'Re-Enroll Voice';
+        appendMessage('JARVIS', 'Your biometric voiceprint has been securely enrolled, sir.');
+    } catch (err) {
+        appendMessage('JARVIS', `Voice enrollment failed, sir: ${err.message}`);
+    } finally {
+        if (enrollBtn) {
+            enrollBtn.disabled = false;
+            enrollBtn.textContent = voiceIdConfigured ? 'Re-Enroll Voice' : 'Enroll Voice';
+        }
+        setState('idle');
     }
 }
 
+if (enrollBtn) {
+    enrollBtn.addEventListener('click', enrollVoice);
+}
+
+// =========================================================================
+// HUD State, Chat Transcript & Visual Render Display
+// =========================================================================
 function setState(state, label) {
     orbState = state || 'idle';
     coreStage.classList.remove('state-listening', 'state-thinking', 'state-speaking');
@@ -529,6 +681,50 @@ function appendMessage(sender, text) {
 
     wrapper.appendChild(tag);
     wrapper.appendChild(body);
+    chatLog.appendChild(wrapper);
+    chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+function appendImageMessage(imageDataUrl, promptText) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'self-start max-w-[90%] bg-amber-950/35 border border-amber-500/35 text-amber-100 rounded-2xl rounded-tl-sm p-3 text-sm flex flex-col gap-2';
+
+    const tag = document.createElement('div');
+    tag.className = 'text-[10px] font-hud tracking-widest text-amber-400';
+    tag.textContent = 'J.A.R.V.I.S. // VISUAL RENDER';
+
+    const img = document.createElement('img');
+    img.src = imageDataUrl;
+    img.alt = promptText || 'Generated image';
+    img.className = 'w-full max-w-md rounded-xl border border-amber-500/30 shadow-lg object-cover';
+
+    const footer = document.createElement('div');
+    footer.className = 'flex items-center justify-between gap-2 pt-1';
+
+    const caption = document.createElement('span');
+    caption.className = 'text-[11px] text-amber-200/75 truncate';
+    caption.textContent = promptText;
+
+    const dlBtn = document.createElement('a');
+    dlBtn.href = imageDataUrl;
+    dlBtn.download = `jarvis-render-${Date.now()}.jpg`;
+    dlBtn.className = 'px-2.5 py-1 rounded-lg text-[10px] font-hud uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30 transition shrink-0';
+    dlBtn.textContent = 'Download';
+
+    footer.appendChild(caption);
+    footer.appendChild(dlBtn);
+
+    wrapper.appendChild(tag);
+    wrapper.appendChild(img);
+    wrapper.appendChild(footer);
+
+    chatLog.appendChild(wrapper);
+    chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+// =========================================================================
+// Core AI Brain (Workers AI Image Gen + Groq + Live Integrations)
+// =========================================================================
 async function askGroq(userMessage, options = {}) {
     const fromVoice = Boolean(options.fromVoice);
     const strictHeaders = (fromVoice && strictLockEnabled)
@@ -669,7 +865,7 @@ async function askGroq(userMessage, options = {}) {
 
         if (!response.ok) {
             const errData = await response.json().catch(() => ({}));
-            const errMsg = errData?.error?.message || `HTTP ${response.status}`;
+            const errMsg = errData?.error?.message || errData?.error || `HTTP ${response.status}`;
             throw new Error(errMsg);
         }
 
@@ -730,43 +926,9 @@ async function askGroq(userMessage, options = {}) {
     }
 }
 
-function appendImageMessage(imageDataUrl, promptText) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'self-start max-w-[90%] bg-amber-950/35 border border-amber-500/35 text-amber-100 rounded-2xl rounded-tl-sm p-3 text-sm flex flex-col gap-2';
-
-    const tag = document.createElement('div');
-    tag.className = 'text-[10px] font-hud tracking-widest text-amber-400';
-    tag.textContent = 'J.A.R.V.I.S. // VISUAL RENDER';
-
-    const img = document.createElement('img');
-    img.src = imageDataUrl;
-    img.alt = promptText || 'Generated image';
-    img.className = 'w-full max-w-md rounded-xl border border-amber-500/30 shadow-lg object-cover';
-
-    const footer = document.createElement('div');
-    footer.className = 'flex items-center justify-between gap-2 pt-1';
-
-    const caption = document.createElement('span');
-    caption.className = 'text-[11px] text-amber-200/75 truncate';
-    caption.textContent = promptText;
-
-    const dlBtn = document.createElement('a');
-    dlBtn.href = imageDataUrl;
-    dlBtn.download = `jarvis-render-${Date.now()}.jpg`;
-    dlBtn.className = 'px-2.5 py-1 rounded-lg text-[10px] font-hud uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30 transition shrink-0';
-    dlBtn.textContent = 'Download';
-
-    footer.appendChild(caption);
-    footer.appendChild(dlBtn);
-
-    wrapper.appendChild(tag);
-    wrapper.appendChild(img);
-    wrapper.appendChild(footer);
-
-    chatLog.appendChild(wrapper);
-    chatLog.scrollTop = chatLog.scrollHeight;
-}
-
+// =========================================================================
+// Text-to-Speech (Fish Audio via Worker + Browser Fallback)
+// =========================================================================
 function fallbackSpeak(text) {
     if (!('speechSynthesis' in window)) {
         setState('idle');
@@ -799,6 +961,36 @@ async function speakText(text) {
             body: JSON.stringify({ text })
         });
 
+        if (!response.ok) {
+            throw new Error(`TTS HTTP ${response.status}`);
+        }
+
+        const audioBlob = await response.blob();
+        const audioUrl = URL.createObjectURL(audioBlob);
+        currentAudio = new Audio(audioUrl);
+
+        currentAudio.onplay = () => setState('speaking', 'Speaking...');
+        currentAudio.onended = () => {
+            URL.revokeObjectURL(audioUrl);
+            currentAudio = null;
+            setState('idle');
+        };
+        currentAudio.onerror = () => {
+            URL.revokeObjectURL(audioUrl);
+            currentAudio = null;
+            fallbackSpeak(text);
+        };
+
+        await currentAudio.play();
+    } catch (err) {
+        console.warn('Fish Audio TTS failed, using browser voice fallback:', err);
+        fallbackSpeak(text);
+    }
+}
+
+// =========================================================================
+// User Input, Strict Lock Gate & Speech Recognition
+// =========================================================================
 async function handleUserInput(text, options = {}) {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -890,3 +1082,7 @@ micBtn.addEventListener('click', () => {
         recognition.start();
     }
 });
+
+// Initialize persistent memories and biometric Voice ID status on load
+loadMemoriesFromWorker();
+checkVoiceIdStatus();
