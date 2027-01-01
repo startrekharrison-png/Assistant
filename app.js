@@ -24,7 +24,6 @@ if (orbCanvas) {
     const NODE_COUNT = 165;
     const nodes = [];
 
-    // Multi-shell 3D Fibonacci sphere nodes (inner core + outer neural web)
     for (let i = 0; i < NODE_COUNT; i++) {
         const phi = Math.acos(1 - (2 * (i + 0.5)) / NODE_COUNT);
         const theta = Math.PI * (1 + Math.sqrt(5)) * i;
@@ -40,7 +39,6 @@ if (orbCanvas) {
         });
     }
 
-    // Orbiting energy sparks / data packets around the neural matrix
     const particles = Array.from({ length: 48 }, () => ({
         angle: Math.random() * Math.PI * 2,
         tilt: (Math.random() - 0.5) * Math.PI,
@@ -49,7 +47,6 @@ if (orbCanvas) {
         size: 0.8 + Math.random() * 1.6
     }));
 
-    // Fractured Iron Man outer HUD ring arcs
     const ringArcs = Array.from({ length: 24 }, (_, i) => ({
         radiusScale: 0.86 + (i % 6) * 0.058,
         start: (i * Math.PI * 2) / 24,
@@ -59,14 +56,12 @@ if (orbCanvas) {
         dashed: i % 4 === 0
     }));
 
-    // 3D tilted gyroscopic orbital rings
     const gyroRings = [
         { radius: 0.98, tiltX: 0.95, tiltY: 0.35, speed: 0.012, width: 1.2 },
         { radius: 1.08, tiltX: -0.75, tiltY: 0.85, speed: -0.009, width: 0.9 },
         { radius: 0.68, tiltX: 1.15, tiltY: -0.6, speed: 0.017, width: 1.4 }
     ];
 
-    // Live synaptic light pulses that travel between random nodes
     const pulses = Array.from({ length: 14 }, () => ({
         from: Math.floor(Math.random() * NODE_COUNT),
         to: Math.floor(Math.random() * NODE_COUNT),
@@ -99,10 +94,8 @@ if (orbCanvas) {
             let y = Math.sin(a) * ring.radius;
             let z = 0;
 
-            // Tilt X
             const y1 = y * Math.cos(ring.tiltX) - z * Math.sin(ring.tiltX);
             const z1 = y * Math.sin(ring.tiltX) + z * Math.cos(ring.tiltX);
-            // Tilt Y
             const x2 = x * Math.cos(ring.tiltY + rotY * 0.5) - z1 * Math.sin(ring.tiltY + rotY * 0.5);
 
             const px = cx + x2 * R;
@@ -134,7 +127,6 @@ if (orbCanvas) {
         rotY += 0.005 * speedMult;
         rotX = 0.28 + Math.sin(t * 0.28) * 0.14;
 
-        // Fiery Iron Man amber/gold palette (emerald-cyan shift while listening)
         const deepGlow = isListening ? '16, 185, 129' : '234, 88, 12';
         const primary = isListening ? '52, 211, 153' : isSpeaking ? '255, 205, 65' : '245, 158, 11';
         const coreHot = isListening ? '209, 250, 229' : '255, 245, 195';
@@ -144,10 +136,8 @@ if (orbCanvas) {
             : 1 + Math.sin(t * 1.1) * 0.018;
         const R = baseRadius * pulse;
 
-        // Switch to additive blending so overlapping holograms glow like real light
         ctx.globalCompositeOperation = 'lighter';
 
-        // 1. Volumetric plasma aura
         const glow = ctx.createRadialGradient(cx, cy, R * 0.04, cx, cy, R * 1.42);
         glow.addColorStop(0, `rgba(${coreHot}, ${isSpeaking ? 0.58 : 0.34})`);
         glow.addColorStop(0.22, `rgba(${primary}, ${isSpeaking ? 0.36 : 0.2})`);
@@ -158,7 +148,6 @@ if (orbCanvas) {
         ctx.arc(cx, cy, R * 1.42, 0, Math.PI * 2);
         ctx.fill();
 
-        // 2. Outer HUD precision tick-dial & radial audio spectrum spikes
         ctx.save();
         ctx.translate(cx, cy);
         const tickCount = 72;
@@ -181,7 +170,6 @@ if (orbCanvas) {
             ctx.stroke();
         }
 
-        // Fractured Iron Man outer arcs
         for (const arc of ringArcs) {
             arc.start += arc.speed * speedMult;
             ctx.beginPath();
@@ -194,12 +182,10 @@ if (orbCanvas) {
         ctx.setLineDash([]);
         ctx.restore();
 
-        // 3. Tilted 3D gyroscopic rings
         for (const gRing of gyroRings) {
             draw3DGyroRing(cx, cy, R, gRing, primary, isSpeaking ? 0.42 : 0.24, t);
         }
 
-        // 4. Project 3D neural nodes & synaptic web
         const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
         const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
         const projected = [];
@@ -223,7 +209,6 @@ if (orbCanvas) {
             });
         }
 
-        // Draw synaptic filaments
         const maxDist = R * 0.34;
         ctx.lineWidth = 0.7;
         for (let i = 0; i < projected.length; i++) {
@@ -246,7 +231,6 @@ if (orbCanvas) {
             }
         }
 
-        // Draw live firing synaptic pulses traveling across the neural core
         for (const p of pulses) {
             p.progress += p.speed * speedMult;
             if (p.progress >= 1) {
@@ -265,7 +249,6 @@ if (orbCanvas) {
             ctx.fill();
         }
 
-        // Draw glowing neural nodes
         for (const p of projected) {
             ctx.fillStyle = p.z > 0.32 || p.isInner
                 ? `rgba(${coreHot}, ${p.alpha.toFixed(3)})`
@@ -275,7 +258,6 @@ if (orbCanvas) {
             ctx.fill();
         }
 
-        // 5. Orbiting holographic sparks
         for (const pt of particles) {
             pt.angle += pt.speed * speedMult;
             const px = cx + Math.cos(pt.angle) * R * pt.radius;
@@ -286,7 +268,6 @@ if (orbCanvas) {
             ctx.fill();
         }
 
-        // 6. Molten inner reactor core & counter-rotating precision reticles
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(-t * 0.75);
@@ -306,7 +287,6 @@ if (orbCanvas) {
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // White-hot plasma core
         const coreDot = ctx.createRadialGradient(0, 0, 1, 0, 0, R * 0.2);
         coreDot.addColorStop(0, '#ffffff');
         coreDot.addColorStop(0.35, `rgba(${coreHot}, 0.95)`);
@@ -318,7 +298,6 @@ if (orbCanvas) {
         ctx.fill();
         ctx.restore();
 
-        // 7. Subtle Iron Man HUD telemetry micro-labels (top-right & bottom-left)
         ctx.globalCompositeOperation = 'source-over';
         ctx.font = '600 9px Orbitron, sans-serif';
         ctx.fillStyle = `rgba(${primary}, 0.55)`;
@@ -377,7 +356,6 @@ function updateVoiceBadge(text, type = 'neutral') {
     }
 }
 
-// Check if a biometric voiceprint is saved in Cloudflare KV on startup
 async function loadVoiceIdStatus() {
     try {
         const res = await fetch(`${WORKER_URL}/api/voice-id/status`, {
@@ -400,7 +378,6 @@ async function loadVoiceIdStatus() {
 }
 loadVoiceIdStatus();
 
-// Record a short audio clip using MediaRecorder for biometric speaker ID
 async function recordAudioClip(durationMs = 4000) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     return new Promise((resolve, reject) => {
@@ -424,7 +401,6 @@ async function recordAudioClip(durationMs = 4000) {
     });
 }
 
-// Enroll Voice button: records 4 seconds and sends to Render via Cloudflare Worker
 enrollBtn.addEventListener('click', async () => {
     enrollBtn.disabled = true;
     enrollBtn.textContent = 'Recording (4s)...';
@@ -459,7 +435,6 @@ enrollBtn.addEventListener('click', async () => {
     }
 });
 
-// Start/stop background audio recording alongside SpeechRecognition for live verification
 async function startVerifyRecording() {
     if (!voiceIdConfigured) return;
     try {
@@ -593,13 +568,22 @@ async function askGroq(userMessage) {
             if (gRes.ok) {
                 const gData = await gRes.json();
                 extraSystemContext += `\n[Google Workspace Data]: ${JSON.stringify(gData.accounts)}`;
+                // Surface any Google auth/API errors directly in the chat log so Groq can't hide them
+                for (const acc of (gData.accounts || [])) {
+                    const errs = [acc.authError, acc.gmailError, acc.profileError].filter(Boolean);
+                    if (errs.length) {
+                        appendMessage('JARVIS', `[Google Account ${acc.account} Diagnostic]: ${errs.join(' | ')}`);
+                    }
+                }
             } else {
                 const errText = await gRes.text().catch(() => '');
                 extraSystemContext += `\n[Google Workspace Error]: Worker returned HTTP ${gRes.status} ${errText.slice(0, 200)}`;
+                appendMessage('JARVIS', `[Google Diagnostic]: Worker returned HTTP ${gRes.status}`);
             }
         } catch (e) {
             console.warn('Google Worker check failed:', e);
             extraSystemContext += `\n[Google Workspace Error]: Fetch failed (${e.message})`;
+            appendMessage('JARVIS', `[Google Diagnostic]: Fetch failed (${e.message})`);
         }
     }
 
@@ -621,7 +605,6 @@ async function askGroq(userMessage) {
         }
     }
 
-    // VirusTotal security scan when user asks to scan/check a URL, domain, IP, or hash
     const vtMatch = userMessage.match(/(https?:\/\/[^\s]+|[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32}|(?:\d{1,3}\.){3}\d{1,3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)/i);
     if (vtMatch && /\b(scan|virustotal|virus|malware|safe|phishing|suspicious|check\s+(?:this|link|url|site|domain|ip|hash|file))\b/i.test(userMessage)) {
         try {
@@ -643,7 +626,6 @@ async function askGroq(userMessage) {
         }
     }
 
-    // Merge LIVE CONTEXT directly into the primary system prompt (index 0) so Groq always respects it
     const messagesToSend = extraSystemContext
         ? [
             { role: 'system', content: `${BASE_SYSTEM_PROMPT}\n\nLIVE CONTEXT (use this to answer the user's latest message):${extraSystemContext}` },
